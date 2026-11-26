@@ -90,9 +90,15 @@ jobs:
       - name: Commit and push to homelab-gitops
         if: steps.gitops.outputs.needs_deploy == 'true'
         working-directory: gitops
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BOT_NAME: ${{ steps.app-token.outputs.app-slug }}[bot]
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Commit as the GitHub App that pushes (e.g. versioning-release-bot[bot]).
+          # The numeric id in the email makes GitHub link the commits to the app.
+          bot_id=$(gh api "/users/$BOT_NAME" --jq .id)
+          git config user.name "$BOT_NAME"
+          git config user.email "$bot_id+$BOT_NAME@users.noreply.github.com"
           git add -A
 
           if git diff --staged --quiet; then
