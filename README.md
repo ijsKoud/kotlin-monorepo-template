@@ -7,11 +7,15 @@ apps/<service>      deployable Spring Boot services (one image each)
 packages/<name>     shared libraries, used as plain Gradle project dependencies
 packages/spring     error responses, Swagger UI, header forwarding (maintained by the template)
 packages/security   Authentik token validation and outgoing tokens (maintained by the template)
-build-logic         convention plugins (buildlogic.kotlin-library, .spring-library, .spring-service)
+build-logic         convention plugins (buildlogic.kotlin-library, .spring-library, .spring-service, .spring-jpa)
 tools/release       the release tool: bump detection, affected projects, PR checks (Kotlin, tested)
 ```
 
 A new `apps/*` or `packages/*` directory with a `build.gradle.kts` is picked up automatically. Use `./gradlew build` locally.
+
+## Code conventions
+
+Services are layered `api/controller` -> `api/facade` -> `api/service`, with `providers/` for other systems and the database. The full conventions (layout, models, Swagger, JPA, commits) are in [CLAUDE.md](CLAUDE.md); `apps/hello` shows the layering.
 
 ## How releases work
 
@@ -36,7 +40,7 @@ A service's first release is `0.1.0`. Versions come from git tags only; Gradle r
 
 ## Adding a service
 
-1. Create `apps/<name>/build.gradle.kts` with `plugins { id("buildlogic.spring-service") }`.
+1. Create `apps/<name>/build.gradle.kts` with `plugins { id("buildlogic.spring-service") }` (add `id("buildlogic.spring-jpa")` for a database).
 2. In `homelab-gitops`, create `apps/<repo>/<name>/` with the manifests. The image line must start with `ghcr.io/<owner>/<repo>-<name>` (any tag); the pipeline rewrites it. Use the `/actuator/health/liveness` and `/readiness` probes on port 8080, which the deploy's health wait relies on. Add `apps/<repo>/project-values.yaml` once per repo.
 3. The release workflow fails the deploy with a clear message while those manifests are missing.
 
