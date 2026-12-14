@@ -5,7 +5,9 @@ Kotlin/Gradle monorepo template for Spring Boot microservices that are released 
 ```
 apps/<service>      deployable Spring Boot services (one image each)
 packages/<name>     shared libraries, used as plain Gradle project dependencies
-build-logic         convention plugins (buildlogic.kotlin-library, buildlogic.spring-service)
+packages/spring     error responses, Swagger UI, header forwarding (maintained by the template)
+packages/security   Authentik token validation and outgoing tokens (maintained by the template)
+build-logic         convention plugins (buildlogic.kotlin-library, .spring-library, .spring-service)
 tools/release       the release tool: bump detection, affected projects, PR checks (Kotlin, tested)
 ```
 
@@ -38,6 +40,58 @@ A service's first release is `0.1.0`. Versions come from git tags only; Gradle r
 2. In `homelab-gitops`, create `apps/<repo>/<name>/` with the manifests. The image line must start with `ghcr.io/<owner>/<repo>-<name>` (any tag); the pipeline rewrites it. Use the `/actuator/health/liveness` and `/readiness` probes on port 8080, which the deploy's health wait relies on. Add `apps/<repo>/project-values.yaml` once per repo.
 3. The release workflow fails the deploy with a clear message while those manifests are missing.
 
+## Shared Spring packages
+
+Both are opt-in: add the dependency to a service and it is configured automatically.
+
+```kotlin
+dependencies { implementation(project(":packages:security")) } // includes packages:spring
+```
+
+### `packages/spring`
+
+- Errors are returned as [`ProblemDetail`](https://www.rfc-editor.org/rfc/rfc9457). Messages of unexpected exceptions are logged, not sent to the client. Override an exception with your own `@ControllerAdvice`.
+- Swagger UI on `/swagger-ui.html` (`/` redirects there), configured with `klrnbk.swagger.title` and `klrnbk.swagger.description`. It is public; set `springdoc.api-docs.enabled: false` to turn it off.
+- To copy the incoming `x-` headers to an outgoing call: `builder.requestInterceptor(xHeaderForwardingInterceptor)`.
+
+### `packages/security`
+
+Every request needs an `Authorization: Bearer <token>` header, except health, Swagger and the routes you list. The service does not start without an issuer and at least one audience.
+
+```yaml
+spring.security.oauth2.resourceserver.jwt:
+  issuer-uri: https://auth.example.com/application/o/<slug>/
+  audiences: <client id> # who the token must be meant for
+klrnbk.security.unauthenticated-routes: ["/public/**"]
+```
+
+| Guard | Annotation |
+|---|---|
+| Scope | `@PreAuthorize("hasAuthority('SCOPE_calendar:read')")` |
+| Authentik group | `@PreAuthorize("hasAuthority('GROUP_admins')")` |
+| Service account | `@ServiceAccountOnly` |
+
+Outgoing calls carry no token unless the client asks for one. Only do that for your own services.
+
+```kotlin
+builder.requestInterceptor(userTokenInterceptor)               // the caller's token
+builder.requestInterceptor(serviceTokens.interceptor("self"))  // this service's own token
+```
+
+`serviceTokens` exists once a client registration is configured:
+
+```yaml
+spring.security.oauth2.client:
+  registration.self:
+    authorization-grant-type: client_credentials
+    client-id: <client id>
+    client-secret: ${CLIENT_SECRET}
+    scope: openid, profile
+  provider.self.token-uri: https://auth.example.com/application/o/token/
+```
+
+**Calls between services:** Authentik gives every provider its own issuer by default, so a service rejects a token from another service's provider. Set the providers to the issuer mode "Same identifier is used for all providers" with the same signing key, set `issuer-uri` to `https://auth.example.com/`, set `jwk-set-uri` to `https://auth.example.com/application/o/<slug>/jwks/`, and list the callers' client IDs in `audiences`. This has not been tried against a real Authentik yet.
+
 ## One-time setup for a repository created from this template
 
 - [ ] Create the GitHub repository from this template (so template sync can link the history) and name it as you want the gitops project and namespace to be named.
@@ -50,4 +104,4 @@ A service's first release is `0.1.0`. Versions come from git tags only; Gradle r
 
 ## Template sync
 
-`template-sync.yaml` runs weekly in derived repos and opens a PR with changes to the shared pipeline (workflows, scripts, `build-logic`, `tools`, Dockerfile). Files in `.templatesyncignore` (apps, packages, README, the version catalog) are never touched. Edit the pipeline in the template, not in the derived repos.
+`template-sync.yaml` runs weekly in derived repos and opens a PR with changes to the shared pipeline (workflows, scripts, `build-logic`, `tools`, Dockerfile). It also syncs `packages/spring` and `packages/security`, which is why they declare their versions in their own build files. Files in `.templatesyncignore` (apps, your own packages, README, the version catalog) are never touched. `.templatesyncignore` does not sync itself: a repository created before these packages existed needs the two `:!packages/...` lines added by hand. Edit the pipeline in the template, not in the derived repos.

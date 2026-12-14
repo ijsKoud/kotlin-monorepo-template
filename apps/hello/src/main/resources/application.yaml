@@ -1,4 +1,5 @@
 server.port: 8080
+spring.application.name: hello
 management:
   endpoint.health.probes.enabled: true # /actuator/health/{liveness,readiness} for the k8s probes
   endpoints.web.exposure.include: health
