@@ -7,3 +7,4 @@ packages/
 README.md
 gradle/libs.versions.toml
 .templatesyncignore
+.github/pr-checks.yaml
