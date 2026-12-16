@@ -1,0 +1,7 @@
+# Settings for the checks on pull requests. This file belongs to your repository: template sync never overwrites it.
+
+coverage:
+  # The lowest line and branch coverage (in percent) each project must reach to pass the pull request.
+  # Applies to the projects the pull request builds. 0 only reports the coverage and never fails.
+  min_line: 0
+  min_branch: 0

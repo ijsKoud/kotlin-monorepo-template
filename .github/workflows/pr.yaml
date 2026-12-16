@@ -1,69 +1,89 @@
 name: Pull request
 
 # Checks every pull request:
-#   1. the title is a Conventional Commit (PRs are squash-merged, so the title decides the version bump)
-#   2. the projects the PR touches (and everything depending on them) build and pass their tests
-#   3. a comment previews which versions the PR would release
+#   verify  the title is a Conventional Commit (PRs are squash-merged, so the title decides the version bump),
+#           the projects the PR touches (and everything depending on them) build and pass their tests,
+#           and coverage reaches the minimums in .github/pr-checks.yaml
+#   report  one comment with the versions the PR would release and the coverage of the projects it built
+#
+# The jobs are split so only `report` can write to the pull request; the code under test never gets that permission.
 on: pull_request
 
 permissions:
   contents: read
-  pull-requests: write # to post the release preview comment
 
 concurrency:
   group: pr-${{ github.event.number }}
   cancel-in-progress: true # a new push replaces the run that is still going for the same PR
 
 jobs:
-  check:
-    name: Check pull request
+  verify:
+    name: Verify pull request
     runs-on: ubuntu-latest
     env:
       RELEASE_TOOL: tools/release/build/install/release/bin/release
       PROJECT_GRAPH: build/project-graph.tsv
       BASE_BRANCH: origin/${{ github.base_ref }}
-      PR_NUMBER: ${{ github.event.number }}
       PR_TITLE: ${{ github.event.pull_request.title }}
-      GH_TOKEN: ${{ github.token }} # the gh CLI reads its token from here
-      GH_REPO: ${{ github.repository }} # and the repository to talk to
+      COMMENT_FILE: pr-comment.md
+    outputs:
+      comment_written: ${{ steps.write-comment.outcome == 'success' }}
     steps:
       - name: Check out the code with its full history
         uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the release tool reads tags and history
 
-      - name: Set up Java 25
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 25
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Build the release tool and write the project graph
-        run: ./gradlew --quiet projectGraph :tools:release:installDist
+      - name: Set up the build
+        id: setup
+        uses: ./.github/actions/setup-build
 
       - name: Check that the PR title is a Conventional Commit
         run: $RELEASE_TOOL check-title "$PR_TITLE"
 
       - name: Build and test the affected projects
+        id: build
+        run: .github/scripts/build-affected-projects.sh "$RELEASE_TOOL" "$PROJECT_GRAPH" "$BASE_BRANCH"
+
+      # The comment is written even when the build fails, so a red build still shows the release preview.
+      - name: Write the pull request comment
+        id: write-comment
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
-          # The release tool prints one Gradle task per affected project, e.g. ":apps:hello:build".
-          gradle_tasks=$($RELEASE_TOOL affected --graph "$PROJECT_GRAPH" --base "$BASE_BRANCH" | xargs)
+          .github/scripts/write-pr-comment.sh "$RELEASE_TOOL" "$PROJECT_GRAPH" "$BASE_BRANCH" \
+            "$PR_TITLE" "${{ steps.build.outcome == 'success' }}" "$COMMENT_FILE"
 
-          if [ -z "$gradle_tasks" ]; then
-            echo "No projects are affected, nothing to build"
-            exit 0
-          fi
+      - name: Hand the comment to the report job
+        if: ${{ !cancelled() && steps.write-comment.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-comment
+          path: ${{ env.COMMENT_FILE }}
 
-          echo "Building: $gradle_tasks"
-          ./gradlew $gradle_tasks
-
-      - name: Comment which versions this PR would release
+      - name: Fail when coverage is below the minimum
+        if: ${{ steps.write-comment.outputs.coverage_minimum_met == 'false' }}
         run: |
-          $RELEASE_TOOL plan --graph "$PROJECT_GRAPH" --format markdown \
-            --pr-title "$PR_TITLE" --pr-base "$BASE_BRANCH" > release-preview.md
+          echo "::error::A project is below the coverage minimum in .github/pr-checks.yaml, see the pull request comment"
+          exit 1
 
-          # --edit-last updates the comment from the previous push instead of adding a new one.
-          gh pr comment "$PR_NUMBER" --body-file release-preview.md --edit-last --create-if-none
+  report:
+    name: Comment on the pull request
+    needs: verify
+    # A pull request from a fork gets a read-only token and cannot comment; its checks still show the results.
+    if: ${{ !cancelled() && needs.verify.outputs.comment_written == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # to post the comment
+    env:
+      GH_TOKEN: ${{ github.token }} # the gh CLI reads its token from here
+      GH_REPO: ${{ github.repository }} # and the repository to talk to
+      PR_NUMBER: ${{ github.event.number }}
+    steps:
+      - name: Download the comment
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-comment
+
+      # --edit-last updates the comment from the previous push instead of adding a new one.
+      - name: Post the comment, or update the one from the previous push
+        run: gh pr comment "$PR_NUMBER" --body-file pr-comment.md --edit-last --create-if-none

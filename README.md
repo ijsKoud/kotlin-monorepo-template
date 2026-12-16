@@ -19,7 +19,7 @@ Services are layered `api/controller` -> `api/facade` -> `api/service`, with `pr
 
 ## How releases work
 
-1. **Pull request**: the title must be a [Conventional Commit](https://www.conventionalcommits.org) because PRs are squash-merged and the title becomes the commit on `main`. CI builds and tests only the affected projects and comments which versions the PR would release.
+1. **Pull request**: the title must be a [Conventional Commit](https://www.conventionalcommits.org) because PRs are squash-merged and the title becomes the commit on `main`. CI builds and tests only the affected projects and comments which versions the PR would release and the test coverage of each project it built. To fail a PR below a coverage minimum, set `min_line` and `min_branch` in `.github/pr-checks.yaml` (0, the default, only reports).
 2. **Merge to main**: every affected service gets a new version, an image `ghcr.io/<owner>/<repo>-<service>:<version>`, a git tag `<service>/v<version>` and a GitHub Release. Nothing is deployed yet.
 3. **Deploy**: a `Deploy` run is started per release and waits for approval on the `production` environment. After approval it sets the image in `homelab-gitops/apps/<repo>/<service>/`, syncs ArgoCD and waits until the application is healthy. It is skipped if gitops already holds a newer version.
 4. **Rollback**: run the `Deploy` workflow by hand with an existing `service`, `version` and `rollback` ticked.
@@ -108,4 +108,4 @@ spring.security.oauth2.client:
 
 ## Template sync
 
-`template-sync.yaml` runs weekly in derived repos and opens a PR with changes to the shared pipeline (workflows, scripts, `build-logic`, `tools`, Dockerfile). It also syncs `packages/spring` and `packages/security`, which is why they declare their versions in their own build files. Files in `.templatesyncignore` (apps, your own packages, README, the version catalog) are never touched. `.templatesyncignore` does not sync itself: a repository created before these packages existed needs the two `:!packages/...` lines added by hand. Edit the pipeline in the template, not in the derived repos.
+`template-sync.yaml` runs weekly in derived repos and opens a PR with changes to the shared pipeline (workflows, scripts, `build-logic`, `tools`, Dockerfile). It also syncs `packages/spring` and `packages/security`, which is why they declare their versions in their own build files. Files in `.templatesyncignore` (apps, your own packages, README, the version catalog) are never touched. `.templatesyncignore` does not sync itself: a repository created before these packages existed needs the two `:!packages/...` lines added by hand, and one created before `.github/pr-checks.yaml` existed needs that path added too, or the sync overwrites its coverage minimums. Edit the pipeline in the template, not in the derived repos.

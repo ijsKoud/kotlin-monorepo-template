@@ -23,8 +23,6 @@ jobs:
   plan:
     name: Plan the releases
     runs-on: ubuntu-latest
-    env:
-      RELEASE_TOOL: tools/release/build/install/release/bin/release
     outputs:
       plan_json: ${{ steps.plan.outputs.plan_json }}
       build_matrix: ${{ steps.plan.outputs.build_matrix }}
@@ -35,35 +33,12 @@ jobs:
         with:
           fetch-depth: 0 # the release tool reads tags and history
 
-      - name: Set up Java 25
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 25
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Build the release tool and write the project graph
-        run: ./gradlew --quiet projectGraph :tools:release:installDist
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
 
       - name: Work out the releases
         id: plan
-        run: |
-          # plan.json looks like {"releases":[{"service":"hello","version":"0.2.0","tag":"hello/v0.2.0", ...}]}
-          $RELEASE_TOOL plan --graph build/project-graph.tsv > plan.json
-          cat plan.json
-
-          # One build matrix entry per release; each entry becomes matrix.service, matrix.version, ...
-          build_matrix=$(jq -c '{include: .releases}' plan.json)
-          # "false" skips the build and release jobs when nothing needs releasing.
-          has_releases=$(jq '.releases | length > 0' plan.json)
-
-          {
-            echo "plan_json=$(cat plan.json)"
-            echo "build_matrix=$build_matrix"
-            echo "has_releases=$has_releases"
-          } >> "$GITHUB_OUTPUT"
+        run: .github/scripts/plan-releases.sh tools/release/build/install/release/bin/release build/project-graph.tsv
 
   build:
     name: Build image (${{ matrix.service }} ${{ matrix.version }})
@@ -117,23 +92,8 @@ jobs:
       GH_REPO: ${{ github.repository }} # and the repository to talk to
       RELEASE_PLAN: ${{ needs.plan.outputs.plan_json }}
     steps:
+      - name: Check out this repository (for .github/scripts)
+        uses: actions/checkout@v7
+
       - name: Create a GitHub Release per service and start its deployment
-        run: |
-          # One tab-separated line per release: service, version, tag, previous version (empty for a first release).
-          jq -r '.releases[] | [.service, .version, .tag, (.previous // "")] | @tsv' <<< "$RELEASE_PLAN" |
-          while IFS=$'\t' read -r service version tag previous_version; do
-
-            # A re-run of this job must not fail on releases that already exist.
-            if ! gh release view "$tag" > /dev/null 2>&1; then
-              release_notes_args=()
-              if [ -n "$previous_version" ]; then
-                # Only list the changes since this service's previous release.
-                release_notes_args=(--notes-start-tag "$service/v$previous_version")
-              fi
-              gh release create "$tag" --target "$GITHUB_SHA" --title "$service $version" \
-                --generate-notes "${release_notes_args[@]}"
-            fi
-
-            # deploy.yaml waits for approval on the `production` environment before it deploys.
-            gh workflow run deploy.yaml -f service="$service" -f version="$version"
-          done
+        run: .github/scripts/create-github-releases.sh "$RELEASE_PLAN"
