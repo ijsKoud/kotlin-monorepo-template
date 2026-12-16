@@ -93,7 +93,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BOT_NAME: ${{ steps.app-token.outputs.app-slug }}[bot] # e.g. versioning-release-bot[bot]
-        run: ../.github/scripts/push-gitops-commit.sh "deploy($PROJECT/$SERVICE): $VERSION"
+        run: |
+          ../.github/scripts/push-gitops-commit.sh "deploy($PROJECT/$SERVICE): $VERSION"
 
       - name: Connect to the tailnet (Argo CD is only reachable there)
         if: steps.gitops.outputs.needs_deploy == 'true'
