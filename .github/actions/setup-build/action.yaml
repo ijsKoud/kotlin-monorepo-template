@@ -1,0 +1,20 @@
+name: Set up the build
+description: >
+  Installs Java and Gradle, then builds the release tool and writes the project graph.
+  Run actions/checkout (with fetch-depth: 0) first: the release tool reads tags and history.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Java 25
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 25
+
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Build the release tool and write the project graph
+      shell: bash
+      run: ./gradlew --quiet projectGraph :tools:release:installDist
